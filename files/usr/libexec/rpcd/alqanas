@@ -1,0 +1,232 @@
+#!/bin/sh
+. /usr/share/libubox/jshn.sh
+
+detect_radios() {
+	R2=""
+	R5=""
+	IF2=""
+	IF5=""
+	for r in radio0 radio1; do
+		b="$(uci -q get wireless.$r.band)"
+		[ "$b" = "2g" ] && R2="$r"
+		[ "$b" = "5g" ] && R5="$r"
+	done
+	[ -z "$R2" ] && R2="radio1"
+	[ -z "$R5" ] && R5="radio0"
+
+	for s in $(uci -q show wireless | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
+		d="$(uci -q get wireless.$s.device)"
+		[ "$d" = "$R2" ] && [ -z "$IF2" ] && IF2="$s"
+		[ "$d" = "$R5" ] && [ -z "$IF5" ] && IF5="$s"
+	done
+	[ -z "$IF2" ] && IF2="default_${R2}"
+	[ -z "$IF5" ] && IF5="default_${R5}"
+}
+
+case "$1" in
+	list)
+		echo '{ "get": {}, "apply": { "hostname": "str", "ipaddr": "str", "netmask": "str", "vlan": "str", "ssid2": "str", "ch2": "str", "tx2": "str", "ssid5": "str", "ch5": "str", "tx5": "str", "passwd": "str", "reboot_en": "str", "reboot_int": "str", "disable_reset": "str" } }'
+		;;
+	call)
+		case "$2" in
+			get)
+				detect_radios
+				HOSTNAME="$(uci -q get system.@system[0].hostname)"
+				IPADDR="$(uci -q get network.lan.ipaddr)"
+				NETMASK="$(uci -q get network.lan.netmask)"
+				[ -z "$NETMASK" ] && NETMASK="255.255.255.0"
+
+				WNET="$(uci -q get wireless.$IF2.network)"
+				VLAN="${WNET#vlan}"
+				echo "$VLAN" | grep -qE '^[0-9]+$' || VLAN=""
+
+				SSID2="$(uci -q get wireless.$IF2.ssid)"
+				CH2="$(uci -q get wireless.$R2.channel)"
+				TX2="$(uci -q get wireless.$R2.txpower)"
+
+				SSID5="$(uci -q get wireless.$IF5.ssid)"
+				CH5="$(uci -q get wireless.$R5.channel)"
+				TX5="$(uci -q get wireless.$R5.txpower)"
+
+				REBOOT_EN="0"
+				REBOOT_INT="3days"
+				if [ -f /etc/crontabs/root ] && grep -q 'ALQANAS_REBOOT' /etc/crontabs/root; then
+					REBOOT_EN="1"
+					LINE="$(grep 'ALQANAS_REBOOT' /etc/crontabs/root | head -n 1)"
+					case "$LINE" in
+						*"*/2"*) REBOOT_INT="2days" ;;
+						*"*/3"*) REBOOT_INT="3days" ;;
+						*"* * 5"*) REBOOT_INT="weekly" ;;
+						*) REBOOT_INT="daily" ;;
+					esac
+				fi
+
+				DISABLE_RESET="0"
+				if [ -f /etc/rc.button/reset ] && grep -q 'ALQANAS_RESET_DISABLED' /etc/rc.button/reset; then
+					DISABLE_RESET="1"
+				fi
+
+				json_init
+				json_add_string hostname "$HOSTNAME"
+				json_add_string ipaddr "$IPADDR"
+				json_add_string netmask "$NETMASK"
+				json_add_string vlan "$VLAN"
+				json_add_string ssid2 "$SSID2"
+				json_add_string ch2 "$CH2"
+				json_add_string tx2 "$TX2"
+				json_add_string ssid5 "$SSID5"
+				json_add_string ch5 "$CH5"
+				json_add_string tx5 "$TX5"
+				json_add_string reboot_en "$REBOOT_EN"
+				json_add_string reboot_int "$REBOOT_INT"
+				json_add_string disable_reset "$DISABLE_RESET"
+				json_dump
+				;;
+			apply)
+				read -r INPUT
+				detect_radios
+
+				HOSTNAME="$(echo "$INPUT" | jsonfilter -e '@.hostname' 2>/dev/null)"
+				IPADDR="$(echo "$INPUT" | jsonfilter -e '@.ipaddr' 2>/dev/null)"
+				NETMASK="$(echo "$INPUT" | jsonfilter -e '@.netmask' 2>/dev/null)"
+				VLAN="$(echo "$INPUT" | jsonfilter -e '@.vlan' 2>/dev/null)"
+				SSID2="$(echo "$INPUT" | jsonfilter -e '@.ssid2' 2>/dev/null)"
+				CH2="$(echo "$INPUT" | jsonfilter -e '@.ch2' 2>/dev/null)"
+				TX2="$(echo "$INPUT" | jsonfilter -e '@.tx2' 2>/dev/null)"
+				SSID5="$(echo "$INPUT" | jsonfilter -e '@.ssid5' 2>/dev/null)"
+				CH5="$(echo "$INPUT" | jsonfilter -e '@.ch5' 2>/dev/null)"
+				TX5="$(echo "$INPUT" | jsonfilter -e '@.tx5' 2>/dev/null)"
+				PASSWD="$(echo "$INPUT" | jsonfilter -e '@.passwd' 2>/dev/null)"
+				REBOOT_EN="$(echo "$INPUT" | jsonfilter -e '@.reboot_en' 2>/dev/null)"
+				REBOOT_INT="$(echo "$INPUT" | jsonfilter -e '@.reboot_int' 2>/dev/null)"
+				DISABLE_RESET="$(echo "$INPUT" | jsonfilter -e '@.disable_reset' 2>/dev/null)"
+
+				# Hostname
+				[ -n "$HOSTNAME" ] && uci set system.@system[0].hostname="$HOSTNAME"
+
+				# Management IP & Netmask
+				[ -n "$IPADDR" ] && uci set network.lan.ipaddr="$IPADDR"
+				[ -n "$NETMASK" ] && uci set network.lan.netmask="$NETMASK"
+				[ -z "$(uci -q get network.lan.gateway)" ] && uci set network.lan.gateway='10.0.2.1'
+
+				# VLAN (Safe MT7620/MT7621 br-lan.<VID> + bridge <VID> pattern)
+				if echo "$VLAN" | grep -qE '^[0-9]+$' && [ "$VLAN" -ge 1 ] && [ "$VLAN" -le 4094 ]; then
+					OLD_NET="$(uci -q get wireless.$IF2.network)"
+					OLD_VID="${OLD_NET#vlan}"
+					if [ "$OLD_VID" != "$VLAN" ] || [ -z "$(uci -q get network.vlan${VLAN})" ]; then
+						# Remove previous dynamic vlan bridge/8021q/interface if different
+						if echo "$OLD_VID" | grep -qE '^[0-9]+$' && [ "$OLD_VID" != "$VLAN" ]; then
+							uci -q delete "network.vlan${OLD_VID}"
+							for dev in $(uci -q show network | sed -n 's/^network\.\([^.=]*\)=device$/\1/p'); do
+								dn="$(uci -q get network.$dev.name)"
+								if [ "$dn" = "$OLD_VID" ] || [ "$dn" = "br-lan.${OLD_VID}" ]; then
+									uci -q delete "network.$dev"
+								fi
+							done
+						fi
+
+						# Ensure 8021q device br-lan.<VID> exists
+						HAS_8021Q=0
+						HAS_BR=0
+						for dev in $(uci -q show network | sed -n 's/^network\.\([^.=]*\)=device$/\1/p'); do
+							dn="$(uci -q get network.$dev.name)"
+							[ "$dn" = "br-lan.${VLAN}" ] && HAS_8021Q=1
+							[ "$dn" = "$VLAN" ] && HAS_BR=1
+						done
+
+						if [ "$HAS_8021Q" = "0" ]; then
+							D1="$(uci add network device)"
+							uci set "network.$D1.type=8021q"
+							uci set "network.$D1.ifname=br-lan"
+							uci set "network.$D1.vid=$VLAN"
+							uci set "network.$D1.name=br-lan.${VLAN}"
+						fi
+
+						if [ "$HAS_BR" = "0" ]; then
+							D2="$(uci add network device)"
+							uci set "network.$D2.type=bridge"
+							uci set "network.$D2.name=$VLAN"
+							uci add_list "network.$D2.ports=br-lan.${VLAN}"
+						fi
+
+						uci set "network.vlan${VLAN}=interface"
+						uci set "network.vlan${VLAN}.proto=none"
+						uci set "network.vlan${VLAN}.device=$VLAN"
+
+						uci set "wireless.$IF2.network=vlan${VLAN}"
+						uci set "wireless.$IF5.network=vlan${VLAN}"
+					fi
+				fi
+
+				# Wi-Fi 2.4G
+				[ -n "$SSID2" ] && uci set "wireless.$IF2.ssid=$SSID2"
+				[ -n "$CH2" ] && uci set "wireless.$R2.channel=$CH2"
+				if [ -n "$TX2" ] && [ "$TX2" != "auto" ]; then
+					uci set "wireless.$R2.txpower=$TX2"
+				else
+					uci -q delete "wireless.$R2.txpower"
+				fi
+
+				# Wi-Fi 5G
+				[ -n "$SSID5" ] && uci set "wireless.$IF5.ssid=$SSID5"
+				[ -n "$CH5" ] && uci set "wireless.$R5.channel=$CH5"
+				if [ -n "$TX5" ] && [ "$TX5" != "auto" ]; then
+					uci set "wireless.$R5.txpower=$TX5"
+				else
+					uci -q delete "wireless.$R5.txpower"
+				fi
+
+				uci commit system
+				uci commit network
+				uci commit wireless
+
+				# Root Password (optional)
+				if [ -n "$PASSWD" ]; then
+					printf '%s\n%s\n' "$PASSWD" "$PASSWD" | passwd root >/dev/null 2>&1
+				fi
+
+				# Auto Reboot via cron (0 KB RAM)
+				mkdir -p /etc/crontabs
+				touch /etc/crontabs/root
+				grep -v 'ALQANAS_REBOOT' /etc/crontabs/root > /tmp/cron.tmp || true
+				if [ "$REBOOT_EN" = "1" ]; then
+					case "$REBOOT_INT" in
+						daily)  echo "0 4 * * * sleep 70 && touch /etc/banner && reboot # ALQANAS_REBOOT" >> /tmp/cron.tmp ;;
+						2days)  echo "0 4 */2 * * sleep 70 && touch /etc/banner && reboot # ALQANAS_REBOOT" >> /tmp/cron.tmp ;;
+						weekly) echo "0 4 * * 5 sleep 70 && touch /etc/banner && reboot # ALQANAS_REBOOT" >> /tmp/cron.tmp ;;
+						*)      echo "0 4 */3 * * sleep 70 && touch /etc/banner && reboot # ALQANAS_REBOOT" >> /tmp/cron.tmp ;;
+					esac
+				fi
+				mv /tmp/cron.tmp /etc/crontabs/root
+				/etc/init.d/cron enable >/dev/null 2>&1
+				/etc/init.d/cron restart >/dev/null 2>&1
+
+				# Reset Button Protection
+				if [ "$DISABLE_RESET" = "1" ]; then
+					if [ -f /etc/rc.button/reset ] && [ ! -f /etc/rc.button/reset.alqanas_bak ]; then
+						cp /etc/rc.button/reset /etc/rc.button/reset.alqanas_bak
+					fi
+					cat << 'RSTEOF' > /etc/rc.button/reset
+#!/bin/sh
+# ALQANAS_RESET_DISABLED
+exit 0
+RSTEOF
+					chmod +x /etc/rc.button/reset
+				else
+					if [ -f /etc/rc.button/reset.alqanas_bak ]; then
+						cp /etc/rc.button/reset.alqanas_bak /etc/rc.button/reset
+						chmod +x /etc/rc.button/reset
+					fi
+				fi
+
+				# Apply network & wifi cleanly after HTTP response returns
+				(sleep 2; /etc/init.d/system reload; /etc/init.d/network reload; wifi reload) >/dev/null 2>&1 &
+
+				json_init
+				json_add_boolean ok 1
+				json_add_string ipaddr "$IPADDR"
+				json_dump
+				;;
+		esac
+		;;
+esac

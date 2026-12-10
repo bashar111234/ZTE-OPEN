@@ -1,0 +1,205 @@
+/* === ALQANAS Calm Executive Theme v4 === */
+body {
+  background-color: #090c12 !important;
+  background-image: url('/luci-static/bootstrap/alqanas-bg.svg?v=4') !important;
+  background-repeat: repeat !important;
+  background-size: 420px 420px !important;
+  background-attachment: fixed !important;
+  padding-bottom: 58px !important;
+  min-height: 100vh !important;
+}
+header {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 1000 !important;
+  min-height: 54px !important;
+  padding: 8px max(18px, calc(50% - 470px)) !important;
+  background: rgba(9, 12, 18, 0.92) !important;
+  border-bottom: 1px solid rgba(56, 189, 248, 0.20) !important;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5) !important;
+  backdrop-filter: blur(10px) !important;
+  -webkit-backdrop-filter: blur(10px) !important;
+}
+header .brand {
+  color: #f1f5f9 !important;
+  font-size: 1.15rem !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.8px !important;
+}
+.cbi-section, .table, .alert-message, .cbi-map, #maincontent > div {
+  background-color: rgba(13, 18, 28, 0.80) !important;
+  border: 1px solid rgba(148, 163, 184, 0.14) !important;
+  border-radius: 10px !important;
+}
+.table .tr:hover {
+  background-color: rgba(56, 189, 248, 0.04) !important;
+}
+footer { display: none !important; }
+body::after {
+  content: "مكتب القناص للبرمجيات وشبكات المايكروتيك - 772432226";
+  position: fixed !important;
+  bottom: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  width: 100% !important;
+  height: 42px !important;
+  z-index: 9999 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  text-align: center !important;
+  direction: rtl !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  color: #cbd5e1 !important;
+  letter-spacing: 0.2px !important;
+  background: rgba(9, 12, 18, 0.92) !important;
+  border-top: 1px solid rgba(56, 189, 248, 0.18) !important;
+  box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.45) !important;
+  backdrop-filter: blur(10px) !important;
+  -webkit-backdrop-filter: blur(10px) !important;
+  pointer-events: none !important;
+}
+body.modal-overlay-active #modal_overlay {
+  display: flex !important;
+  flex-direction: column !important;
+  background: rgba(9, 12, 18, 0.25) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  padding: 20px 16px 64px !important;
+}
+#modal_overlay > .modal {
+  margin: auto !important;
+  background: rgba(13, 18, 28, 0.90) !important;
+  border: 1px solid rgba(148, 163, 184, 0.18) !important;
+  border-top: 2px solid rgba(56, 189, 248, 0.42) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 20px 55px rgba(0, 0, 0, 0.72) !important;
+  backdrop-filter: blur(12px) !important;
+  -webkit-backdrop-filter: blur(12px) !important;
+  color: #e2e8f0 !important;
+}
+#modal_overlay > .modal:has(input[name="luci_username"]) {
+  max-width: 340px !important;
+  width: 90% !important;
+  min-height: 0 !important;
+  height: auto !important;
+  padding: 22px 24px 20px !important;
+  direction: rtl !important;
+}
+#modal_overlay > .modal:has(input[name="luci_username"]) > h4 {
+  margin: 0 0 16px 0 !important;
+  padding-bottom: 12px !important;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14) !important;
+  text-align: center !important;
+  font-size: 0 !important;
+  line-height: 1 !important;
+}
+#modal_overlay > .modal:has(input[name="luci_username"]) > h4::after {
+  content: "تسجيل الدخول";
+  font-size: 17px !important;
+  font-weight: 700 !important;
+  color: #f1f5f9 !important;
+  line-height: 1.4 !important;
+}
+#modal_overlay > .modal:has(input[name="luci_username"]) .cbi-section,
+#modal_overlay > .modal:has(input[name="luci_username"]) .cbi-map {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  min-height: 0 !important;
+}
+#modal_overlay > .modal:has(input[name="luci_username"]) .cbi-value {
+  display: block !important;
+  flex: none !important;
+  height: auto !important;
+  min-height: 0 !important;
+  margin: 0 0 12px 0 !important;
+  padding: 0 !important;
+}
+#modal_overlay > .modal:has(input[name="luci_username"]) .cbi-value-title {
+  display: block !important;
+  flex: none !important;
+  width: 100% !important;
+  height: auto !important;
+  min-height: 0 !important;
+  text-align: right !important;
+  padding: 0 2px 6px 0 !important;
+  margin: 0 !important;
+  font-size: 0 !important;
+  line-height: 1 !important;
+}
+#modal_overlay > .modal:has(input[name="luci_username"]) .cbi-value:has(input[name="luci_username"]) .cbi-value-title::after {
+  content: "اسم المستخدم";
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  color: #cbd5e1 !important;
+  line-height: 1.4 !important;
+}
+#modal_overlay > .modal:has(input[name="luci_username"]) .cbi-value:has(input[name="luci_password"]) .cbi-value-title::after {
+  content: "كلمة المرور";
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  color: #cbd5e1 !important;
+  line-height: 1.4 !important;
+}
+#modal_overlay > .modal:has(input[name="luci_username"]) .cbi-value-field {
+  display: block !important;
+  flex: none !important;
+  width: 100% !important;
+  height: auto !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+#modal_overlay > .modal:has(input[name="luci_username"]) input[type="text"],
+#modal_overlay > .modal:has(input[name="luci_username"]) input[type="password"] {
+  width: 100% !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+  direction: ltr !important;
+  text-align: left !important;
+  background: rgba(9, 12, 18, 0.85) !important;
+  border: 1px solid rgba(148, 163, 184, 0.22) !important;
+  border-radius: 8px !important;
+  color: #f8fafc !important;
+  padding: 9px 12px !important;
+  height: auto !important;
+  box-shadow: none !important;
+}
+#modal_overlay > .modal:has(input[name="luci_username"]) input[type="text"]:focus,
+#modal_overlay > .modal:has(input[name="luci_username"]) input[type="password"]:focus {
+  border-color: rgba(56, 189, 248, 0.65) !important;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.14) !important;
+  outline: none !important;
+}
+#modal_overlay > .modal:has(input[name="luci_username"]) button.important,
+#modal_overlay > .modal:has(input[name="luci_username"]) .cbi-button-positive {
+  width: 100% !important;
+  margin-top: 6px !important;
+  background: linear-gradient(180deg, #162236 0%, #0f172a 100%) !important;
+  border: 1px solid rgba(56, 189, 248, 0.45) !important;
+  border-radius: 8px !important;
+  padding: 10px 18px !important;
+  height: auto !important;
+  font-size: 0 !important;
+  line-height: 1 !important;
+  text-shadow: none !important;
+  transition: all 0.18s ease !important;
+}
+#modal_overlay > .modal:has(input[name="luci_username"]) button.important::after,
+#modal_overlay > .modal:has(input[name="luci_username"]) .cbi-button-positive::after {
+  content: "دخول";
+  font-size: 14.5px !important;
+  font-weight: 600 !important;
+  color: #e2e8f0 !important;
+  line-height: 1.4 !important;
+}
+#modal_overlay > .modal:has(input[name="luci_username"]) button.important:hover,
+#modal_overlay > .modal:has(input[name="luci_username"]) .cbi-button-positive:hover {
+  background: linear-gradient(180deg, #1c2e4a 0%, #132036 100%) !important;
+  border-color: rgba(56, 189, 248, 0.8) !important;
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.18) !important;
+}

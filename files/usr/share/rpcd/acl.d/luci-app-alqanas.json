@@ -1,0 +1,15 @@
+{
+	"luci-app-alqanas": {
+		"description": "ALQANAS Quick Setup",
+		"read": {
+			"ubus": {
+				"alqanas": [ "get" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"alqanas": [ "apply" ]
+			}
+		}
+	}
+}

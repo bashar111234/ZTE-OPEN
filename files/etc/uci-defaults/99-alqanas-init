@@ -1,0 +1,67 @@
+#!/bin/sh
+# ALQANAS ZTE E8822 First-Boot Initialization
+
+# 1) Apply ALQANAS Calm Executive Theme cleanly
+CSS="/www/luci-static/bootstrap/cascade.css"
+if [ -f "$CSS" ] && [ -f "/www/luci-static/bootstrap/alqanas-theme.css" ]; then
+	[ ! -f "${CSS}.bak" ] && cp "$CSS" "${CSS}.bak"
+	grep -q "ALQANAS Calm Executive Theme" "$CSS" || cat /www/luci-static/bootstrap/alqanas-theme.css >> "$CSS"
+fi
+
+# 2) Default Hostname & Timezone (Sana'a / Asia/Aden)
+uci set system.@system[0].hostname='ALQANAS-E8822'
+uci set system.@system[0].zonename='Asia/Aden'
+uci set system.@system[0].timezone='<+03>-3'
+uci commit system
+
+# 3) All 5 Gigabit Ports (lan1..lan4 + wan) in br-lan transparent switch (MT7621 DSA)
+uci -q delete network.wan
+uci -q delete network.wan6
+uci -q delete network.lan.ip6assign
+uci set network.lan.proto='static'
+uci set network.lan.ipaddr='192.168.1.1'
+uci set network.lan.netmask='255.255.255.0'
+uci set network.lan.gateway='10.0.2.1'
+uci set network.lan.delegate='0'
+
+BR_DEV="$(uci -q show network | sed -n "s/^network\.\([^.=]*\)\.name='br-lan'/\1/p" | head -n 1)"
+if [ -n "$BR_DEV" ]; then
+	uci -q delete "network.${BR_DEV}.ports"
+	for p in lan1 lan2 lan3 lan4 wan; do
+		uci add_list "network.${BR_DEV}.ports=$p"
+	done
+fi
+uci commit network
+
+# 4) Clean Hotspot-ready Wi-Fi defaults (2.4G + 5G, client isolation, no legacy 11b)
+for r in radio0 radio1; do
+	b="$(uci -q get wireless.$r.band)"
+	uci set "wireless.$r.disabled=0"
+	uci set "wireless.$r.country=US"
+	if [ "$b" = "2g" ]; then
+		uci set "wireless.$r.channel=11"
+		uci set "wireless.$r.htmode=HT20"
+		uci set "wireless.$r.legacy_rates=0"
+	elif [ "$b" = "5g" ]; then
+		uci set "wireless.$r.channel=44"
+		uci set "wireless.$r.htmode=VHT40"
+	fi
+done
+
+for s in $(uci -q show wireless | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
+	d="$(uci -q get wireless.$s.device)"
+	b="$(uci -q get wireless.$d.band)"
+	uci set "wireless.$s.mode=ap"
+	uci set "wireless.$s.encryption=none"
+	uci set "wireless.$s.isolate=1"
+	uci set "wireless.$s.disassoc_low_ack=1"
+	uci set "wireless.$s.max_inactivity=120"
+	if [ "$b" = "5g" ]; then
+		uci set "wireless.$s.ssid=ALQANAS-NEW 5G"
+	else
+		uci set "wireless.$s.ssid=ALQANAS-NEW"
+	fi
+done
+uci commit wireless
+
+exit 0
