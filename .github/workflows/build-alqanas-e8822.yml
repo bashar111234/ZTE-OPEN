@@ -34,12 +34,11 @@ jobs:
             IMAGE_SIZE := 16064k
             DEVICE_VENDOR := ZTE
             DEVICE_MODEL := E8822
-            DEVICE_PACKAGES := kmod-mt7603 kmod-mt76x2
+            DEVICE_PACKAGES := kmod-mt7603 kmod-mt76x2 -dnsmasq -firewall -firewall4 -nftables -odhcpd-ipv6only -odhcp6c -ppp -ppp-mod-pppoe -kmod-nft-offload
           endef
           TARGET_DEVICES += zte_e8822
           MKEOF
 
-          # Register lan1..lan4 + wan in 02_network
           sed -i 's/youhua,wr1200js)/youhua,wr1200js|\\\n\tzte,e8822)/' openwrt/target/linux/ramips/mt7621/base-files/etc/board.d/02_network
 
       - name: Update & Install OpenWrt Feeds
