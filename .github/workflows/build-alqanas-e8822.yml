@@ -22,14 +22,11 @@ jobs:
         run: |
           git clone --depth 1 --branch v22.03.7 https://git.openwrt.org/openwrt/openwrt.git openwrt
 
-      - name: Cache OpenWrt Downloads & Toolchain
+      - name: Cache OpenWrt Downloads
         uses: actions/cache@v4
         with:
-          path: |
-            openwrt/dl
-            openwrt/staging_dir/host
-            openwrt/staging_dir/toolchain-*
-          key: openwrt-22.03.7-mt7621-toolchain-v1
+          path: openwrt/dl
+          key: openwrt-22.03.7-mt7621-dl-v1
 
       - name: Add ZTE E8822 Hardware Definition (DTS + Makefile + Network)
         run: |
