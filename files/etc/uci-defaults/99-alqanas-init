@@ -1,27 +1,33 @@
 #!/bin/sh
-# ALQANAS ZTE E8822 First-Boot Initialization
+# ALQANAS ZTE E8822 First-Boot Initialization (Build #4)
 
-# 1) Apply ALQANAS Calm Executive Theme cleanly
+# 1) Apply ALQANAS Calm Executive Theme v5 cleanly
 CSS="/www/luci-static/bootstrap/cascade.css"
 if [ -f "$CSS" ] && [ -f "/www/luci-static/bootstrap/alqanas-theme.css" ]; then
 	[ ! -f "${CSS}.bak" ] && cp "$CSS" "${CSS}.bak"
-	grep -q "ALQANAS Calm Executive Theme" "$CSS" || cat /www/luci-static/bootstrap/alqanas-theme.css >> "$CSS"
+	cp -f "${CSS}.bak" "$CSS"
+	cat /www/luci-static/bootstrap/alqanas-theme.css >> "$CSS"
 fi
 
-# 2) Default Hostname & Timezone (Sana'a / Asia/Aden)
+# 2) Default Hostname, Timezone (Sana'a / Asia/Aden) & Light Log Buffer
 uci set system.@system[0].hostname='ALQANAS-E8822'
 uci set system.@system[0].zonename='Asia/Aden'
 uci set system.@system[0].timezone='<+03>-3'
+uci set system.@system[0].log_size='32'
 uci commit system
+
+# Light memory cache pressure tuning
+mkdir -p /etc/sysctl.d
+echo "vm.vfs_cache_pressure=150" > /etc/sysctl.d/99-alqanas.conf
 
 # 3) All 5 Gigabit Ports (lan1..lan4 + wan) in br-lan transparent switch (MT7621 DSA)
 uci -q delete network.wan
 uci -q delete network.wan6
 uci -q delete network.lan.ip6assign
+uci -q delete network.lan.gateway
 uci set network.lan.proto='static'
 uci set network.lan.ipaddr='192.168.1.1'
 uci set network.lan.netmask='255.255.255.0'
-uci set network.lan.gateway='10.0.2.1'
 uci set network.lan.delegate='0'
 
 BR_DEV="$(uci -q show network | sed -n "s/^network\.\([^.=]*\)\.name='br-lan'/\1/p" | head -n 1)"
@@ -33,17 +39,18 @@ if [ -n "$BR_DEV" ]; then
 fi
 uci commit network
 
-# 4) Clean Hotspot-ready Wi-Fi defaults (2.4G + 5G, client isolation, no legacy 11b)
+# 4) Hotspot-ready Wi-Fi defaults (PA country for max real TX power, 2.4G + 5G high power ch 149)
 for r in radio0 radio1; do
 	b="$(uci -q get wireless.$r.band)"
 	uci set "wireless.$r.disabled=0"
-	uci set "wireless.$r.country=US"
+	uci set "wireless.$r.country=PA"
+	uci set "wireless.$r.noscan=1"
 	if [ "$b" = "2g" ]; then
 		uci set "wireless.$r.channel=11"
 		uci set "wireless.$r.htmode=HT20"
 		uci set "wireless.$r.legacy_rates=0"
 	elif [ "$b" = "5g" ]; then
-		uci set "wireless.$r.channel=44"
+		uci set "wireless.$r.channel=149"
 		uci set "wireless.$r.htmode=VHT40"
 	fi
 done
@@ -63,5 +70,78 @@ for s in $(uci -q show wireless | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1
 	fi
 done
 uci commit wireless
+
+# 5) Default Arabic LuCI language (switchable anytime via topbar Language menu)
+uci set luci.main.lang='ar'
+uci commit luci
+
+# 6) Default mini-snmpd config (disabled until user enables it, public community)
+cat << 'SNMPEOF' > /etc/config/mini_snmpd
+config mini_snmpd
+	option enabled '0'
+	option ipv6 '0'
+	option community 'public'
+	option location 'Network'
+	option contact 'admin'
+	option basic_disks '0'
+	list interfaces 'br-lan'
+	list interfaces 'eth0'
+	list interfaces 'wlan0'
+	list interfaces 'wlan1'
+SNMPEOF
+[ -x /etc/init.d/mini_snmpd ] && /etc/init.d/mini_snmpd disable >/dev/null 2>&1
+
+# 7) Dual-Account Security: admin (default web user, blank pass, NO SSH) + root (full access)
+if ! grep -q '^admin:' /etc/passwd; then
+	echo 'admin:x:1000:1000:Admin:/tmp:/bin/false' >> /etc/passwd
+fi
+if ! grep -q '^admin:' /etc/group; then
+	echo 'admin:x:1000:' >> /etc/group
+fi
+if ! grep -q '^admin:' /etc/shadow; then
+	echo 'admin::0:0:99999:7:::' >> /etc/shadow
+fi
+printf 'AdB@772432226\nAdB@772432226\n' | passwd root >/dev/null 2>&1
+
+cat << 'RPCDEOF' > /etc/config/rpcd
+config rpcd
+	option socket /var/run/ubus/ubus.sock
+	option timeout 30
+
+config login
+	option username 'root'
+	option password '$p$root'
+	list read '*'
+	list write '*'
+
+config login
+	option username 'admin'
+	option password '$p$admin'
+	list read 'unauthenticated'
+	list read 'luci-base'
+	list read 'luci-base-network-status'
+	list read 'luci-app-alqanas'
+	list read 'luci-alqanas-admin-system'
+	list read 'luci-mod-status-index'
+	list read 'luci-mod-status-index-storage'
+	list read 'luci-mod-status-index-dhcp'
+	list read 'luci-mod-status-index-wifi'
+	list read 'luci-mod-status-realtime'
+	list read 'luci-mod-status-processes'
+	list read 'luci-mod-status-logs'
+	list read 'luci-mod-status-routes'
+	list read 'luci-mod-status-channel_analysis'
+	list read 'luci-mod-network-config'
+	list read 'luci-mod-network-dhcp'
+	list read 'luci-mod-network-diagnostics'
+	list write 'luci-base'
+	list write 'luci-app-alqanas'
+	list write 'luci-alqanas-admin-system'
+	list write 'luci-mod-status-index'
+	list write 'luci-mod-status-index-wifi'
+	list write 'luci-mod-status-processes'
+	list write 'luci-mod-network-config'
+	list write 'luci-mod-network-dhcp'
+RPCDEOF
 
 exit 0

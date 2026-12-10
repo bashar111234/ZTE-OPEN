@@ -11,7 +11,16 @@ var callGet = rpc.declare({
 var callApply = rpc.declare({
 	object: 'alqanas',
 	method: 'apply',
-	params: ['hostname', 'ipaddr', 'netmask', 'vlan', 'ssid2', 'ch2', 'tx2', 'ssid5', 'ch5', 'tx5', 'passwd', 'reboot_en', 'reboot_int', 'disable_reset']
+	params: [
+		'hostname', 'ipaddr', 'netmask', 'gateway',
+		'vlan_en', 'vlan',
+		'op_mode', 'wds_band', 'wds_ssid', 'wds_key',
+		'mesh_band', 'mesh_id', 'mesh_key', 'mesh_vlan', 'mesh_ip', 'mesh_mask',
+		'ssid2', 'ch2', 'tx2',
+		'ssid5', 'ch5', 'tx5',
+		'passwd', 'reboot_en', 'reboot_int', 'disable_reset',
+		'snmp_en', 'snmp_comm', 'snmp_loc', 'snmp_contact'
+	]
 });
 
 return view.extend({
@@ -22,36 +31,14 @@ return view.extend({
 	render: function(cfg) {
 		cfg = cfg || {};
 		var oldIp = cfg.ipaddr || '';
+		var isAr = (L.env.lang === 'ar' || document.documentElement.lang === 'ar' || cfg.lang === 'ar');
 
-		var style = E('style', {}, [
-			'.aq-wrap { direction: rtl; text-align: right; max-width: 820px; margin: 12px auto 30px; }',
-			'.aq-header { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid rgba(148,163,184,0.16); margin-bottom: 14px; }',
-			'.aq-title { font-size: 1.15rem; font-weight: 700; color: #f1f5f9; margin: 0; }',
-			'.aq-sub { font-size: 12px; color: #94a3b8; }',
-			'.aq-tabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 18px 14px; border-bottom: 1px solid rgba(148,163,184,0.12); }',
-			'.aq-tab { cursor: pointer; padding: 8px 16px; border-radius: 8px; font-size: 13px; font-weight: 600; color: #cbd5e1; background: rgba(9,12,18,0.65); border: 1px solid rgba(148,163,184,0.18); transition: all 0.15s; }',
-			'.aq-tab:hover { border-color: rgba(56,189,248,0.5); color: #fff; }',
-			'.aq-tab.active { background: rgba(56,189,248,0.16); border-color: rgba(56,189,248,0.65); color: #38bdf8; }',
-			'.aq-pane { display: none; padding: 18px; }',
-			'.aq-pane.active { display: block; }',
-			'.aq-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }',
-			'.aq-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }',
-			'.aq-field label { font-size: 13px; font-weight: 600; color: #cbd5e1; }',
-			'.aq-field input[type="text"], .aq-field input[type="password"], .aq-field select { width: 100%; box-sizing: border-box; padding: 9px 12px; border-radius: 8px; background: rgba(9,12,18,0.85) !important; border: 1px solid rgba(148,163,184,0.24) !important; color: #f8fafc !important; font-size: 13.5px; height: auto !important; }',
-			'.aq-field input.ltr { direction: ltr; text-align: left; }',
-			'.aq-hint { font-size: 11.5px; color: #94a3b8; }',
-			'.aq-check { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 8px; background: rgba(9,12,18,0.55); border: 1px solid rgba(148,163,184,0.16); cursor: pointer; margin-bottom: 14px; }',
-			'.aq-check input { width: 18px; height: 18px; margin: 0; }',
-			'.aq-actions { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 18px; border-top: 1px solid rgba(148,163,184,0.14); }',
-			'.aq-btn { cursor: pointer; padding: 10px 26px; border-radius: 8px; font-size: 14px; font-weight: 600; color: #f1f5f9; background: linear-gradient(180deg, #162236 0%, #0f172a 100%); border: 1px solid rgba(56,189,248,0.55); transition: all 0.18s; }',
-			'.aq-btn:hover { border-color: #38bdf8; box-shadow: 0 0 14px rgba(56,189,248,0.22); }',
-			'.aq-msg { margin: 0 18px 14px; padding: 11px 14px; border-radius: 8px; font-size: 13px; display: none; }',
-			'.aq-msg.ok { display: block; background: rgba(16,185,129,0.14); border: 1px solid rgba(16,185,129,0.4); color: #6ee7b7; }',
-			'.aq-msg.err { display: block; background: rgba(239,68,68,0.14); border: 1px solid rgba(239,68,68,0.4); color: #fca5a5; }'
-		].join('\n'));
+		function T(ar, en) { return isAr ? ar : en; }
 
-		function makeSelect(id, opts, val) {
-			var s = E('select', { id: id, class: 'ltr' });
+		function makeSelect(id, opts, val, onchange) {
+			var attrs = { id: id, 'class': 'cbi-input-select aq-ltr-input' };
+			if (onchange) attrs.change = onchange;
+			var s = E('select', attrs);
 			opts.forEach(function(o) {
 				var op = E('option', { value: o[0] }, o[1]);
 				if (String(o[0]) === String(val)) op.selected = true;
@@ -60,159 +47,167 @@ return view.extend({
 			return s;
 		}
 
-		var ch2Opts = [['auto','تلقائي (Auto)']];
-		for (var i = 1; i <= 11; i++) ch2Opts.push([String(i), 'القناة ' + i]);
+		function makeRow(label, fieldNode, rowId) {
+			var attrs = { 'class': 'cbi-value' };
+			if (rowId) attrs.id = rowId;
+			return E('div', attrs, [
+				E('label', { 'class': 'cbi-value-title' }, label),
+				E('div', { 'class': 'cbi-value-field' }, [ fieldNode ])
+			]);
+		}
 
-		var ch5Opts = [['auto','تلقائي (Auto)'],['36','36 (5180 MHz)'],['40','40 (5200 MHz)'],['44','44 (5220 MHz)'],['48','48 (5240 MHz)'],['52','52 DFS (5260 MHz)'],['56','56 DFS (5280 MHz)'],['60','60 DFS (5300 MHz)'],['64','64 DFS (5320 MHz)'],['100','100 DFS (5500 MHz)'],['104','104 DFS (5520 MHz)'],['108','108 DFS (5540 MHz)'],['112','112 DFS (5560 MHz)'],['116','116 DFS (5580 MHz)'],['132','132 DFS (5660 MHz)'],['136','136 DFS (5680 MHz)'],['140','140 DFS (5700 MHz)'],['149','149 (5745 MHz)'],['153','153 (5765 MHz)'],['157','157 (5785 MHz)'],['161','161 (5805 MHz)']];
-		var txOpts = [['auto','الافتراضي (Default)'],['15','15 dBm'],['18','18 dBm'],['20','20 dBm'],['23','23 dBm'],['25','25 dBm'],['27','27 dBm'],['30','30 dBm (أقصى طاقة)']];
-		var maskOpts = [['255.255.255.0','255.255.255.0 (/24 - موصى به)'],['255.0.0.0','255.0.0.0 (/8)']];
-		var rebOpts = [['daily','يومياً الساعة 4:00 فجراً'],['2days','كل يومين الساعة 4:00 فجراً'],['3days','كل 3 أيام الساعة 4:00 فجراً'],['weekly','أسبوعياً (الجمعة 4:00 فجراً)']];
+		var modeOpts = [
+			['ap',      T('اكسس', 'Access Point')],
+			['wds_ap',  T('مرسل WDS', 'WDS Transmitter')],
+			['wds_sta', T('مستقبل WDS', 'WDS Receiver')],
+			['mesh',    'Mesh']
+		];
+		var bandOpts = [
+			['5g', '5G'],
+			['2g', '2.4G']
+		];
+		var ch2Opts = [['auto', T('تلقائي', 'Auto')]];
+		for (var i = 1; i <= 11; i++) ch2Opts.push([String(i), T('القناة ', 'Channel ') + i]);
 
-		var tabs = [
-			['wifi', 'واي فاي'],
-			['net', 'IP و VLAN'],
-			['sys', 'الاسم وكلمة المرور'],
-			['reb', 'إعادة التشغيل'],
-			['rst', 'زر الفرمتة']
+		var ch5Opts = [
+			['auto', T('تلقائي', 'Auto')],
+			['36', '36 (5180 MHz)'], ['40', '40 (5200 MHz)'], ['44', '44 (5220 MHz)'], ['48', '48 (5240 MHz)'],
+			['149', '149 (5745 MHz)'], ['153', '153 (5765 MHz)'],
+			['157', '157 (5785 MHz)'], ['161', '161 (5805 MHz)']
+		];
+		var txOpts = [
+			['auto', T('تلقائي', 'Default')],
+			['15', '15 dBm'], ['18', '18 dBm'], ['20', '20 dBm'],
+			['23', '23 dBm'], ['25', '25 dBm'], ['27', '27 dBm'],
+			['30', '30 dBm']
+		];
+		var maskOpts = [
+			['255.255.255.0', '255.255.255.0 (/24)'],
+			['255.255.0.0', '255.255.0.0 (/16)'],
+			['255.0.0.0', '255.0.0.0 (/8)']
+		];
+		var rebOpts = [
+			['daily',  T('يومياً (4:00 فجراً)', 'Daily (04:00 AM)')],
+			['2days',  T('كل يومين (4:00 فجراً)', 'Every 2 Days (04:00 AM)')],
+			['3days',  T('كل 3 أيام (4:00 فجراً)', 'Every 3 Days (04:00 AM)')],
+			['weekly', T('أسبوعياً (الجمعة 4:00 فجراً)', 'Weekly (Fri 04:00 AM)')]
 		];
 
-		var tabBar = E('div', { class: 'aq-tabs' });
-		var panes = {};
+		var updateModeVisibility = function() {
+			var m = document.getElementById('aq_mode').value;
+			document.getElementById('row_wds_band').style.display = (m === 'wds_ap' || m === 'wds_sta') ? '' : 'none';
+			document.getElementById('row_wds_ssid').style.display = (m === 'wds_sta') ? '' : 'none';
+			document.getElementById('row_wds_key').style.display  = (m === 'wds_ap' || m === 'wds_sta') ? '' : 'none';
 
-		panes.wifi = E('div', { class: 'aq-pane active', 'data-pane': 'wifi' }, [
-			E('div', { class: 'aq-grid' }, [
-				E('div', { class: 'aq-field' }, [
-					E('label', {}, 'اسم شبكة 2.4G'),
-					E('input', { type: 'text', id: 'aq_ssid2', class: 'ltr', value: cfg.ssid2 || '' })
-				]),
-				E('div', { class: 'aq-field' }, [
-					E('label', {}, 'اسم شبكة 5G'),
-					E('input', { type: 'text', id: 'aq_ssid5', class: 'ltr', value: cfg.ssid5 || '' })
-				]),
-				E('div', { class: 'aq-field' }, [
-					E('label', {}, 'قناة تردد 2.4G'),
-					makeSelect('aq_ch2', ch2Opts, cfg.ch2 || '11')
-				]),
-				E('div', { class: 'aq-field' }, [
-					E('label', {}, 'قوة البث 2.4G'),
-					makeSelect('aq_tx2', txOpts, cfg.tx2 || '30')
-				]),
-				E('div', { class: 'aq-field' }, [
-					E('label', {}, 'قناة تردد 5G'),
-					makeSelect('aq_ch5', ch5Opts, cfg.ch5 || '44')
-				]),
-				E('div', { class: 'aq-field' }, [
-					E('label', {}, 'قوة البث 5G'),
-					makeSelect('aq_tx5', txOpts, cfg.tx5 || '23')
-				])
-			])
-		]);
+			var isMesh = (m === 'mesh');
+			['row_mesh_band', 'row_mesh_id', 'row_mesh_key', 'row_mesh_vlan', 'row_mesh_ip', 'row_mesh_mask'].forEach(function(id) {
+				document.getElementById(id).style.display = isMesh ? '' : 'none';
+			});
+		};
 
-		panes.net = E('div', { class: 'aq-pane', 'data-pane': 'net' }, [
-			E('div', { class: 'aq-grid' }, [
-				E('div', { class: 'aq-field' }, [
-					E('label', {}, 'عنوان الإدارة (IP)'),
-					E('input', { type: 'text', id: 'aq_ip', class: 'ltr', value: cfg.ipaddr || '' }),
-					E('span', { class: 'aq-hint' }, 'بعد تغيير الآيبي والحفظ ادخل بالآيبي الجديد.')
-				]),
-				E('div', { class: 'aq-field' }, [
-					E('label', {}, 'قناع الشبكة (Netmask)'),
-					makeSelect('aq_mask', maskOpts, cfg.netmask || '255.255.255.0')
-				]),
-				E('div', { class: 'aq-field' }, [
-					E('label', {}, 'رقم الـ VLAN (للواي فاي 2.4G و 5G)'),
-					E('input', { type: 'text', id: 'aq_vlan', class: 'ltr', value: cfg.vlan || '' }),
-					E('span', { class: 'aq-hint' }, 'يتم إنشاء جسر الـ VLAN وربط الشبكتين تلقائياً دون التأثير على منافذ LAN.')
-				])
-			])
-		]);
+		var updateVlanVisibility = function() {
+			var en = document.getElementById('aq_vlan_en').checked;
+			document.getElementById('row_vlan_id').style.display = en ? '' : 'none';
+		};
 
-		panes.sys = E('div', { class: 'aq-pane', 'data-pane': 'sys' }, [
-			E('div', { class: 'aq-grid' }, [
-				E('div', { class: 'aq-field' }, [
-					E('label', {}, 'اسم الجهاز (Hostname)'),
-					E('input', { type: 'text', id: 'aq_host', class: 'ltr', value: cfg.hostname || '' })
-				]),
-				E('div', { class: 'aq-field' }, [
-					E('label', {}, 'كلمة المرور الجديدة (اتركها فارغة لعدم التغيير)'),
-					E('input', { type: 'password', id: 'aq_pass', class: 'ltr', placeholder: '••••••••' })
-				]),
-				E('div', { class: 'aq-field' }, [
-					E('label', {}, 'تأكيد كلمة المرور'),
-					E('input', { type: 'password', id: 'aq_pass2', class: 'ltr', placeholder: '••••••••' })
-				])
-			])
-		]);
+		var vlanChk = E('input', { type: 'checkbox', id: 'aq_vlan_en', change: updateVlanVisibility });
+		if (cfg.vlan_en === '1') vlanChk.checked = true;
+
+		var snmpChk = E('input', { type: 'checkbox', id: 'aq_snmp_en' });
+		if (cfg.snmp_en === '1') snmpChk.checked = true;
 
 		var rebChk = E('input', { type: 'checkbox', id: 'aq_reb_en' });
 		if (cfg.reboot_en === '1') rebChk.checked = true;
 
-		panes.reb = E('div', { class: 'aq-pane', 'data-pane': 'reb' }, [
-			E('label', { class: 'aq-check' }, [
-				rebChk,
-				E('span', {}, 'تفعيل إعادة التشغيل التلقائي المجدول (بدون استهلاك رام عبر Cron)')
-			]),
-			E('div', { class: 'aq-field', style: 'max-width: 360px;' }, [
-				E('label', {}, 'تكرار إعادة التشغيل'),
-				makeSelect('aq_reb_int', rebOpts, cfg.reboot_int || '3days')
-			])
-		]);
-
 		var rstChk = E('input', { type: 'checkbox', id: 'aq_rst_dis' });
 		if (cfg.disable_reset === '1') rstChk.checked = true;
 
-		panes.rst = E('div', { class: 'aq-pane', 'data-pane': 'rst' }, [
-			E('label', { class: 'aq-check' }, [
-				rstChk,
-				E('span', {}, 'تعطيل زر الفرمتة الخلفي (Reset) لحماية الأكسس من التصفير بالخطأ أو العبث')
-			]),
-			E('span', { class: 'aq-hint' }, 'ملاحظة: يظل بإمكانك إعادة التفعيل في أي وقت من هنا، كما يظل الدخول عبر Breed يعمل عند الحاجة.')
+		var tabWifi = E('div', { 'data-tab': 'wifi', 'data-tab-title': T('الواي فاي', 'Wi-Fi') }, [
+			makeRow(T('وضع التشغيل', 'Mode'), makeSelect('aq_mode', modeOpts, cfg.op_mode || 'ap', updateModeVisibility)),
+			makeRow(T('تردد WDS', 'WDS Band'), makeSelect('aq_wds_band', bandOpts, cfg.wds_band || '5g'), 'row_wds_band'),
+			makeRow(T('اسم شبكة المرسل', 'Target SSID'), E('input', { type: 'text', id: 'aq_wds_ssid', 'class': 'cbi-input-text aq-ltr-input', value: cfg.wds_ssid || '' }), 'row_wds_ssid'),
+			makeRow(T('كلمة مرور WDS', 'WDS Key'), E('input', { type: 'password', id: 'aq_wds_key', 'class': 'cbi-input-password aq-ltr-input', value: cfg.wds_key || '' }), 'row_wds_key'),
+
+			makeRow(T('تردد Mesh', 'Mesh Band'), makeSelect('aq_mesh_band', bandOpts, cfg.mesh_band || '5g'), 'row_mesh_band'),
+			makeRow(T('اسم شبكة Mesh', 'Mesh ID'), E('input', { type: 'text', id: 'aq_mesh_id', 'class': 'cbi-input-text aq-ltr-input', value: cfg.mesh_id || 'MESH-NET' }), 'row_mesh_id'),
+			makeRow(T('كلمة مرور Mesh', 'Mesh Key'), E('input', { type: 'password', id: 'aq_mesh_key', 'class': 'cbi-input-password aq-ltr-input', value: cfg.mesh_key || '' }), 'row_mesh_key'),
+			makeRow(T('VLAN الخاص بالـ Mesh', 'Mesh VLAN'), E('input', { type: 'text', id: 'aq_mesh_vlan', 'class': 'cbi-input-text aq-ltr-input', value: cfg.mesh_vlan || '' }), 'row_mesh_vlan'),
+			makeRow(T('IP الخاص بالـ Mesh', 'Mesh IP'), E('input', { type: 'text', id: 'aq_mesh_ip', 'class': 'cbi-input-text aq-ltr-input', value: cfg.mesh_ip || '' }), 'row_mesh_ip'),
+			makeRow(T('قناع شبكة Mesh', 'Mesh Netmask'), makeSelect('aq_mesh_mask', maskOpts, cfg.mesh_mask || '255.255.255.0'), 'row_mesh_mask'),
+
+			makeRow(T('اسم شبكة 2.4G', '2.4G SSID'), E('input', { type: 'text', id: 'aq_ssid2', 'class': 'cbi-input-text aq-ltr-input', value: cfg.ssid2 || '' })),
+			makeRow(T('قناة 2.4G', '2.4G Channel'), makeSelect('aq_ch2', ch2Opts, cfg.ch2 || '11')),
+			makeRow(T('قوة بث 2.4G', '2.4G TX Power'), makeSelect('aq_tx2', txOpts, cfg.tx2 || '30')),
+			makeRow(T('اسم شبكة 5G', '5G SSID'), E('input', { type: 'text', id: 'aq_ssid5', 'class': 'cbi-input-text aq-ltr-input', value: cfg.ssid5 || '' })),
+			makeRow(T('قناة 5G', '5G Channel'), makeSelect('aq_ch5', ch5Opts, cfg.ch5 || '149')),
+			makeRow(T('قوة بث 5G', '5G TX Power'), makeSelect('aq_tx5', txOpts, cfg.tx5 || '27'))
 		]);
 
-		tabs.forEach(function(t, idx) {
-			var btn = E('button', {
-				type: 'button',
-				class: 'aq-tab' + (idx === 0 ? ' active' : ''),
-				click: function() {
-					tabBar.querySelectorAll('.aq-tab').forEach(function(b) { b.classList.remove('active'); });
-					btn.classList.add('active');
-					Object.keys(panes).forEach(function(k) { panes[k].classList.remove('active'); });
-					panes[t[0]].classList.add('active');
-				}
-			}, t[1]);
-			tabBar.appendChild(btn);
-		});
+		var tabNet = E('div', { 'data-tab': 'net', 'data-tab-title': T('الشبكة و VLAN', 'Network & VLAN') }, [
+			makeRow(T('عنوان IP', 'IP Address'), E('input', { type: 'text', id: 'aq_ip', 'class': 'cbi-input-text aq-ltr-input', value: cfg.ipaddr || '' })),
+			makeRow(T('قناع الشبكة', 'Netmask'), makeSelect('aq_mask', maskOpts, cfg.netmask || '255.255.255.0')),
+			makeRow(T('البوابة (Gateway)', 'Gateway'), E('input', { type: 'text', id: 'aq_gw', 'class': 'cbi-input-text aq-ltr-input', value: cfg.gateway || '' })),
+			makeRow(T('تفعيل VLAN', 'Enable VLAN'), vlanChk),
+			makeRow(T('رقم VLAN', 'VLAN ID'), E('input', { type: 'text', id: 'aq_vlan', 'class': 'cbi-input-text aq-ltr-input', value: cfg.vlan || '' }), 'row_vlan_id')
+		]);
 
-		var msgBox = E('div', { class: 'aq-msg' });
+		var tabSnmp = E('div', { 'data-tab': 'snmp', 'data-tab-title': 'SNMP' }, [
+			makeRow(T('تفعيل SNMP', 'Enable SNMP'), snmpChk),
+			makeRow(T('Community', 'Community'), E('input', { type: 'text', id: 'aq_snmp_comm', 'class': 'cbi-input-text aq-ltr-input', value: cfg.snmp_comm || 'public' })),
+			makeRow(T('الموقع', 'Location'), E('input', { type: 'text', id: 'aq_snmp_loc', 'class': 'cbi-input-text aq-ltr-input', value: cfg.snmp_loc || 'Network' })),
+			makeRow(T('التواصل', 'Contact'), E('input', { type: 'text', id: 'aq_snmp_contact', 'class': 'cbi-input-text aq-ltr-input', value: cfg.snmp_contact || 'admin' }))
+		]);
+
+		var tabSys = E('div', { 'data-tab': 'sys', 'data-tab-title': T('الجهاز وكلمة المرور', 'Device & Password') }, [
+			makeRow(T('اسم الجهاز', 'Hostname'), E('input', { type: 'text', id: 'aq_host', 'class': 'cbi-input-text aq-ltr-input', value: cfg.hostname || '' })),
+			makeRow(T('كلمة المرور الجديدة', 'New Password'), E('input', { type: 'password', id: 'aq_pass', 'class': 'cbi-input-password aq-ltr-input' })),
+			makeRow(T('تأكيد كلمة المرور', 'Confirm Password'), E('input', { type: 'password', id: 'aq_pass2', 'class': 'cbi-input-password aq-ltr-input' })),
+			makeRow(T('تعطيل زر الفرمتة', 'Disable Reset Button'), rstChk)
+		]);
+
+		var tabReb = E('div', { 'data-tab': 'reb', 'data-tab-title': T('إعادة التشغيل التلقائي', 'Auto Reboot') }, [
+			makeRow(T('تفعيل', 'Enable'), rebChk),
+			makeRow(T('التكرار', 'Schedule'), makeSelect('aq_reb_int', rebOpts, cfg.reboot_int || '3days'))
+		]);
 
 		var saveBtn = E('button', {
 			type: 'button',
-			class: 'aq-btn',
+			'class': 'btn cbi-button cbi-button-apply',
 			click: function() {
 				var p1 = document.getElementById('aq_pass').value;
 				var p2 = document.getElementById('aq_pass2').value;
 				if (p1 !== p2) {
-					msgBox.className = 'aq-msg err';
-					msgBox.textContent = 'كلمتا المرور غير متطابقتين!';
+					ui.addNotification(null, E('p', T('كلمتا المرور غير متطابقتين!', 'Passwords do not match!')), 'danger');
+					return;
+				}
+				var vlanEn = document.getElementById('aq_vlan_en').checked ? '1' : '0';
+				var vlan = document.getElementById('aq_vlan').value.trim();
+				if (vlanEn === '1' && (!/^\d+$/.test(vlan) || +vlan < 1 || +vlan > 4094)) {
+					ui.addNotification(null, E('p', T('رقم VLAN غير صحيح (1 - 4094).', 'Invalid VLAN ID (1 - 4094).')), 'danger');
 					return;
 				}
 				var newIp = document.getElementById('aq_ip').value.trim();
-				var vlan = document.getElementById('aq_vlan').value.trim();
-				if (vlan && (!/^\d+$/.test(vlan) || +vlan < 1 || +vlan > 4094)) {
-					msgBox.className = 'aq-msg err';
-					msgBox.textContent = 'رقم الـ VLAN يجب أن يكون بين 1 و 4094.';
-					return;
-				}
 
 				saveBtn.disabled = true;
-				saveBtn.textContent = 'جاري الحفظ والتطبيق...';
-				msgBox.className = 'aq-msg';
+				saveBtn.textContent = T('جاري الحفظ...', 'Saving...');
 
 				callApply(
 					document.getElementById('aq_host').value.trim(),
 					newIp,
 					document.getElementById('aq_mask').value,
+					document.getElementById('aq_gw').value.trim(),
+					vlanEn,
 					vlan,
+					document.getElementById('aq_mode').value,
+					document.getElementById('aq_wds_band').value,
+					document.getElementById('aq_wds_ssid').value.trim(),
+					document.getElementById('aq_wds_key').value,
+					document.getElementById('aq_mesh_band').value,
+					document.getElementById('aq_mesh_id').value.trim(),
+					document.getElementById('aq_mesh_key').value,
+					document.getElementById('aq_mesh_vlan').value.trim(),
+					document.getElementById('aq_mesh_ip').value.trim(),
+					document.getElementById('aq_mesh_mask').value,
 					document.getElementById('aq_ssid2').value.trim(),
 					document.getElementById('aq_ch2').value,
 					document.getElementById('aq_tx2').value,
@@ -222,40 +217,46 @@ return view.extend({
 					p1,
 					document.getElementById('aq_reb_en').checked ? '1' : '0',
 					document.getElementById('aq_reb_int').value,
-					document.getElementById('aq_rst_dis').checked ? '1' : '0'
+					document.getElementById('aq_rst_dis').checked ? '1' : '0',
+					document.getElementById('aq_snmp_en').checked ? '1' : '0',
+					document.getElementById('aq_snmp_comm').value.trim(),
+					document.getElementById('aq_snmp_loc').value.trim(),
+					document.getElementById('aq_snmp_contact').value.trim()
 				).then(function() {
 					saveBtn.disabled = false;
-					saveBtn.textContent = 'حفظ وتطبيق';
-					msgBox.className = 'aq-msg ok';
+					saveBtn.textContent = T('حفظ وتطبيق', 'Save & Apply');
 					if (newIp && newIp !== oldIp) {
-						msgBox.innerHTML = 'تم الحفظ بنجاح! جاري تطبيق الآيبي الجديد: <a style="color:#38bdf8;font-weight:700;" href="http://' + newIp + '/cgi-bin/luci/">http://' + newIp + '/cgi-bin/luci/</a>';
+						ui.addNotification(null, E('p', [
+							T('تم الحفظ! ', 'Saved! '),
+							E('a', { href: 'http://' + newIp + '/cgi-bin/luci/' }, 'http://' + newIp + '/cgi-bin/luci/')
+						]), 'info');
 					} else {
-						msgBox.textContent = 'تم حفظ وتطبيق الإعدادات بنجاح!';
+						ui.addNotification(null, E('p', T('تم الحفظ والتطبيق بنجاح.', 'Saved and applied successfully.')), 'info');
 					}
 				}).catch(function(err) {
 					saveBtn.disabled = false;
-					saveBtn.textContent = 'حفظ وتطبيق';
-					msgBox.className = 'aq-msg err';
-					msgBox.textContent = 'حدث خطأ أثناء الحفظ: ' + (err.message || err);
+					saveBtn.textContent = T('حفظ وتطبيق', 'Save & Apply');
+					ui.addNotification(null, E('p', T('خطأ: ', 'Error: ') + (err.message || err)), 'danger');
 				});
 			}
-		}, 'حفظ وتطبيق');
+		}, T('حفظ وتطبيق', 'Save & Apply'));
 
-		return E('div', { class: 'aq-wrap cbi-section' }, [
-			style,
-			E('div', { class: 'aq-header' }, [
-				E('h3', { class: 'aq-title' }, 'الإعدادات السريعة — شبكة القناص'),
-				E('span', { class: 'aq-sub' }, 'OpenWrt 23.05 Official')
+		var tabContainer = E('div', {}, [ tabWifi, tabNet, tabSnmp, tabSys, tabReb ]);
+		var rootNode = E('div', { 'class': 'cbi-map' + (isAr ? ' aq-rtl' : '') }, [
+			E('h2', {}, T('الإعدادات السريعة', 'Quick Setup')),
+			E('div', { 'class': 'cbi-section' }, [
+				tabContainer
 			]),
-			tabBar,
-			panes.wifi,
-			panes.net,
-			panes.sys,
-			panes.reb,
-			panes.rst,
-			msgBox,
-			E('div', { class: 'aq-actions' }, [ saveBtn ])
+			E('div', { 'class': 'cbi-page-actions' }, [ saveBtn ])
 		]);
+
+		ui.tabs.initTabGroup(tabContainer.childNodes);
+		setTimeout(function() {
+			updateModeVisibility();
+			updateVlanVisibility();
+		}, 0);
+
+		return rootNode;
 	},
 
 	handleSaveApply: null,

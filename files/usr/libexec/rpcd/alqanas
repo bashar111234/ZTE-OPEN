@@ -11,10 +11,12 @@ detect_radios() {
 		[ "$b" = "2g" ] && R2="$r"
 		[ "$b" = "5g" ] && R5="$r"
 	done
-	[ -z "$R2" ] && R2="radio1"
-	[ -z "$R5" ] && R5="radio0"
+	[ -z "$R2" ] && R2="radio0"
+	[ -z "$R5" ] && R5="radio1"
 
 	for s in $(uci -q show wireless | sed -n 's/^wireless\.\([^.=]*\)=wifi-iface$/\1/p'); do
+		[ "$s" = "alqanas_wds_sta" ] && continue
+		[ "$s" = "alqanas_mesh" ] && continue
 		d="$(uci -q get wireless.$s.device)"
 		[ "$d" = "$R2" ] && [ -z "$IF2" ] && IF2="$s"
 		[ "$d" = "$R5" ] && [ -z "$IF5" ] && IF5="$s"
@@ -23,22 +25,234 @@ detect_radios() {
 	[ -z "$IF5" ] && IF5="default_${R5}"
 }
 
+cleanup_vlan() {
+	OLD_VID="$1"
+	if echo "$OLD_VID" | grep -qE '^[0-9]+$'; then
+		uci -q delete "network.vlan${OLD_VID}"
+		for dev in $(uci -q show network | sed -n 's/^network\.\([^.=]*\)=device$/\1/p'); do
+			dn="$(uci -q get network.$dev.name)"
+			if [ "$dn" = "$OLD_VID" ] || [ "$dn" = "br-lan.${OLD_VID}" ]; then
+				uci -q delete "network.$dev"
+			fi
+		done
+	fi
+}
+
+cleanup_mesh_net() {
+	OLD_MVID="$(uci -q get network.mesh_mgmt.alqanas_vid)"
+	uci -q delete network.mesh_mgmt
+	for dev in $(uci -q show network | sed -n 's/^network\.\([^.=]*\)=device$/\1/p'); do
+		dn="$(uci -q get network.$dev.name)"
+		if [ "$dn" = "br-mesh" ] || { [ -n "$OLD_MVID" ] && [ "$dn" = "br-lan.${OLD_MVID}" ]; }; then
+			uci -q delete "network.$dev"
+		fi
+	done
+}
+
+apply_snmp_cfg() {
+	SNMP_EN="$1"
+	SNMP_COMM="$2"
+	SNMP_LOC="$3"
+	SNMP_CONTACT="$4"
+	[ -z "$SNMP_COMM" ] && SNMP_COMM="public"
+	[ -z "$SNMP_LOC" ] && SNMP_LOC="Network"
+	[ -z "$SNMP_CONTACT" ] && SNMP_CONTACT="admin"
+
+	if [ ! -f /etc/config/mini_snmpd ]; then
+		cat << 'SNMPEOF' > /etc/config/mini_snmpd
+config mini_snmpd
+	option enabled '0'
+	option ipv6 '0'
+	option community 'public'
+	option location 'Network'
+	option contact 'admin'
+	option basic_disks '0'
+	list interfaces 'br-lan'
+	list interfaces 'eth0'
+	list interfaces 'wlan0'
+	list interfaces 'wlan1'
+SNMPEOF
+	fi
+
+	uci set mini_snmpd.@mini_snmpd[0].enabled="${SNMP_EN:-0}"
+	uci set mini_snmpd.@mini_snmpd[0].community="$SNMP_COMM"
+	uci set mini_snmpd.@mini_snmpd[0].location="$SNMP_LOC"
+	uci set mini_snmpd.@mini_snmpd[0].contact="$SNMP_CONTACT"
+	uci commit mini_snmpd
+
+	if [ -x /etc/init.d/mini_snmpd ]; then
+		if [ "$SNMP_EN" = "1" ]; then
+			/etc/init.d/mini_snmpd enable >/dev/null 2>&1
+			/etc/init.d/mini_snmpd restart >/dev/null 2>&1
+		else
+			/etc/init.d/mini_snmpd stop >/dev/null 2>&1
+			/etc/init.d/mini_snmpd disable >/dev/null 2>&1
+		fi
+	fi
+}
+
+apply_reboot_cfg() {
+	REBOOT_EN="$1"
+	REBOOT_INT="$2"
+	mkdir -p /etc/crontabs
+	touch /etc/crontabs/root
+	grep -v 'ALQANAS_REBOOT' /etc/crontabs/root > /tmp/cron.tmp || true
+	if [ "$REBOOT_EN" = "1" ]; then
+		case "$REBOOT_INT" in
+			daily)  echo "0 4 * * * sleep 70 && touch /etc/banner && reboot # ALQANAS_REBOOT" >> /tmp/cron.tmp ;;
+			2days)  echo "0 4 */2 * * sleep 70 && touch /etc/banner && reboot # ALQANAS_REBOOT" >> /tmp/cron.tmp ;;
+			weekly) echo "0 4 * * 5 sleep 70 && touch /etc/banner && reboot # ALQANAS_REBOOT" >> /tmp/cron.tmp ;;
+			*)      echo "0 4 */3 * * sleep 70 && touch /etc/banner && reboot # ALQANAS_REBOOT" >> /tmp/cron.tmp ;;
+		esac
+	fi
+	mv /tmp/cron.tmp /etc/crontabs/root
+	/etc/init.d/cron enable >/dev/null 2>&1
+	/etc/init.d/cron restart >/dev/null 2>&1
+}
+
 case "$1" in
 	list)
-		echo '{ "get": {}, "apply": { "hostname": "str", "ipaddr": "str", "netmask": "str", "vlan": "str", "ssid2": "str", "ch2": "str", "tx2": "str", "ssid5": "str", "ch5": "str", "tx5": "str", "passwd": "str", "reboot_en": "str", "reboot_int": "str", "disable_reset": "str" } }'
+		echo '{
+			"get": {},
+			"temp": {},
+			"is_root": {},
+			"set_lang": { "lang": "str" },
+			"set_admin_password": { "passwd": "str" },
+			"set_root_password": { "passwd": "str" },
+			"set_snmp": { "snmp_en": "str", "snmp_comm": "str", "snmp_loc": "str", "snmp_contact": "str" },
+			"set_reboot": { "reboot_en": "str", "reboot_int": "str" },
+			"apply": {
+				"hostname": "str", "ipaddr": "str", "netmask": "str", "gateway": "str",
+				"vlan_en": "str", "vlan": "str",
+				"op_mode": "str", "wds_band": "str", "wds_ssid": "str", "wds_key": "str",
+				"mesh_band": "str", "mesh_id": "str", "mesh_key": "str",
+				"mesh_vlan": "str", "mesh_ip": "str", "mesh_mask": "str",
+				"ssid2": "str", "ch2": "str", "tx2": "str",
+				"ssid5": "str", "ch5": "str", "tx5": "str",
+				"passwd": "str", "reboot_en": "str", "reboot_int": "str",
+				"disable_reset": "str",
+				"snmp_en": "str", "snmp_comm": "str", "snmp_loc": "str", "snmp_contact": "str"
+			}
+		}'
 		;;
 	call)
 		case "$2" in
+			is_root)
+				json_init
+				json_add_boolean is_root 1
+				json_dump
+				;;
+			temp)
+				TVAL=""
+				if [ -r /sys/kernel/debug/ieee80211/phy1/mt76/temperature ]; then
+					TVAL="$(cat /sys/kernel/debug/ieee80211/phy1/mt76/temperature 2>/dev/null | tr -dc '0-9-')"
+				elif [ -r /sys/kernel/debug/ieee80211/phy0/mt76/temperature ]; then
+					TVAL="$(cat /sys/kernel/debug/ieee80211/phy0/mt76/temperature 2>/dev/null | tr -dc '0-9-')"
+				fi
+				json_init
+				if [ -n "$TVAL" ]; then
+					json_add_int temp "$TVAL"
+					json_add_string text "${TVAL} °C"
+				else
+					json_add_int temp 0
+					json_add_string text "N/A"
+				fi
+				json_dump
+				;;
+			set_lang)
+				read -r INPUT
+				LANG_VAL="$(echo "$INPUT" | jsonfilter -e '@.lang' 2>/dev/null)"
+				[ "$LANG_VAL" != "ar" ] && [ "$LANG_VAL" != "en" ] && LANG_VAL="en"
+				uci set luci.main.lang="$LANG_VAL"
+				uci commit luci
+				rm -rf /tmp/luci-modulecache /tmp/luci-indexcache* 2>/dev/null
+				json_init
+				json_add_boolean ok 1
+				json_add_string lang "$LANG_VAL"
+				json_dump
+				;;
+			set_admin_password)
+				read -r INPUT
+				PASSWD="$(echo "$INPUT" | jsonfilter -e '@.passwd' 2>/dev/null)"
+				OK=0
+				if [ -n "$PASSWD" ] && grep -q '^admin:' /etc/passwd; then
+					printf '%s\n%s\n' "$PASSWD" "$PASSWD" | passwd admin >/dev/null 2>&1 && OK=1
+				fi
+				json_init
+				json_add_boolean ok "$OK"
+				json_dump
+				;;
+			set_root_password)
+				read -r INPUT
+				PASSWD="$(echo "$INPUT" | jsonfilter -e '@.passwd' 2>/dev/null)"
+				OK=0
+				if [ -n "$PASSWD" ]; then
+					printf '%s\n%s\n' "$PASSWD" "$PASSWD" | passwd root >/dev/null 2>&1 && OK=1
+				fi
+				json_init
+				json_add_boolean ok "$OK"
+				json_dump
+				;;
+			set_snmp)
+				read -r INPUT
+				SNMP_EN="$(echo "$INPUT" | jsonfilter -e '@.snmp_en' 2>/dev/null)"
+				SNMP_COMM="$(echo "$INPUT" | jsonfilter -e '@.snmp_comm' 2>/dev/null)"
+				SNMP_LOC="$(echo "$INPUT" | jsonfilter -e '@.snmp_loc' 2>/dev/null)"
+				SNMP_CONTACT="$(echo "$INPUT" | jsonfilter -e '@.snmp_contact' 2>/dev/null)"
+				apply_snmp_cfg "$SNMP_EN" "$SNMP_COMM" "$SNMP_LOC" "$SNMP_CONTACT"
+				json_init
+				json_add_boolean ok 1
+				json_dump
+				;;
+			set_reboot)
+				read -r INPUT
+				REBOOT_EN="$(echo "$INPUT" | jsonfilter -e '@.reboot_en' 2>/dev/null)"
+				REBOOT_INT="$(echo "$INPUT" | jsonfilter -e '@.reboot_int' 2>/dev/null)"
+				apply_reboot_cfg "$REBOOT_EN" "$REBOOT_INT"
+				json_init
+				json_add_boolean ok 1
+				json_dump
+				;;
 			get)
 				detect_radios
 				HOSTNAME="$(uci -q get system.@system[0].hostname)"
 				IPADDR="$(uci -q get network.lan.ipaddr)"
 				NETMASK="$(uci -q get network.lan.netmask)"
+				GATEWAY="$(uci -q get network.lan.gateway)"
 				[ -z "$NETMASK" ] && NETMASK="255.255.255.0"
 
 				WNET="$(uci -q get wireless.$IF2.network)"
 				VLAN="${WNET#vlan}"
-				echo "$VLAN" | grep -qE '^[0-9]+$' || VLAN=""
+				if echo "$VLAN" | grep -qE '^[0-9]+$'; then
+					VLAN_EN="1"
+				else
+					VLAN_EN="0"
+					VLAN=""
+				fi
+
+				OP_MODE="ap"
+				if [ -n "$(uci -q get wireless.alqanas_mesh)" ]; then
+					OP_MODE="mesh"
+				elif [ -n "$(uci -q get wireless.alqanas_wds_sta)" ]; then
+					OP_MODE="wds_sta"
+				elif [ "$(uci -q get wireless.$IF2.wds)" = "1" ] || [ "$(uci -q get wireless.$IF5.wds)" = "1" ]; then
+					OP_MODE="wds_ap"
+				fi
+
+				WDS_DEV="$(uci -q get wireless.alqanas_wds_sta.device)"
+				[ "$WDS_DEV" = "$R2" ] && WDS_BAND="2g" || WDS_BAND="5g"
+				WDS_SSID="$(uci -q get wireless.alqanas_wds_sta.ssid)"
+				WDS_KEY="$(uci -q get wireless.alqanas_wds_sta.key)"
+				[ -z "$WDS_KEY" ] && WDS_KEY="$(uci -q get wireless.$IF5.key)"
+
+				MESH_DEV="$(uci -q get wireless.alqanas_mesh.device)"
+				[ "$MESH_DEV" = "$R2" ] && MESH_BAND="2g" || MESH_BAND="5g"
+				MESH_ID="$(uci -q get wireless.alqanas_mesh.mesh_id)"
+				MESH_KEY="$(uci -q get wireless.alqanas_mesh.key)"
+				MESH_VLAN="$(uci -q get network.mesh_mgmt.alqanas_vid)"
+				MESH_IP="$(uci -q get network.mesh_mgmt.ipaddr)"
+				MESH_MASK="$(uci -q get network.mesh_mgmt.netmask)"
+				[ -z "$MESH_MASK" ] && MESH_MASK="255.255.255.0"
 
 				SSID2="$(uci -q get wireless.$IF2.ssid)"
 				CH2="$(uci -q get wireless.$R2.channel)"
@@ -66,11 +280,40 @@ case "$1" in
 					DISABLE_RESET="1"
 				fi
 
+				SNMP_EN="$(uci -q get mini_snmpd.@mini_snmpd[0].enabled)"
+				[ -z "$SNMP_EN" ] && SNMP_EN="0"
+				SNMP_COMM="$(uci -q get mini_snmpd.@mini_snmpd[0].community)"
+				[ -z "$SNMP_COMM" ] && SNMP_COMM="public"
+				SNMP_LOC="$(uci -q get mini_snmpd.@mini_snmpd[0].location)"
+				[ -z "$SNMP_LOC" ] && SNMP_LOC="Network"
+				SNMP_CONTACT="$(uci -q get mini_snmpd.@mini_snmpd[0].contact)"
+				[ -z "$SNMP_CONTACT" ] && SNMP_CONTACT="admin"
+				SNMP_INST="0"
+				[ -x /usr/sbin/mini_snmpd ] || [ -x /usr/bin/mini_snmpd ] && SNMP_INST="1"
+
+				MESH_SAE="0"
+				(wpa_supplicant -v 2>&1 | grep -qi "mesh" || hostapd -v 2>&1 | grep -qi "sae") && MESH_SAE="1"
+
+				CUR_LANG="$(uci -q get luci.main.lang)"
+				[ -z "$CUR_LANG" ] || [ "$CUR_LANG" = "auto" ] && CUR_LANG="ar"
+
 				json_init
 				json_add_string hostname "$HOSTNAME"
 				json_add_string ipaddr "$IPADDR"
 				json_add_string netmask "$NETMASK"
+				json_add_string gateway "$GATEWAY"
+				json_add_string vlan_en "$VLAN_EN"
 				json_add_string vlan "$VLAN"
+				json_add_string op_mode "$OP_MODE"
+				json_add_string wds_band "$WDS_BAND"
+				json_add_string wds_ssid "$WDS_SSID"
+				json_add_string wds_key "$WDS_KEY"
+				json_add_string mesh_band "$MESH_BAND"
+				json_add_string mesh_id "$MESH_ID"
+				json_add_string mesh_key "$MESH_KEY"
+				json_add_string mesh_vlan "$MESH_VLAN"
+				json_add_string mesh_ip "$MESH_IP"
+				json_add_string mesh_mask "$MESH_MASK"
 				json_add_string ssid2 "$SSID2"
 				json_add_string ch2 "$CH2"
 				json_add_string tx2 "$TX2"
@@ -80,6 +323,13 @@ case "$1" in
 				json_add_string reboot_en "$REBOOT_EN"
 				json_add_string reboot_int "$REBOOT_INT"
 				json_add_string disable_reset "$DISABLE_RESET"
+				json_add_string snmp_en "$SNMP_EN"
+				json_add_string snmp_comm "$SNMP_COMM"
+				json_add_string snmp_loc "$SNMP_LOC"
+				json_add_string snmp_contact "$SNMP_CONTACT"
+				json_add_string snmp_installed "$SNMP_INST"
+				json_add_string mesh_sae_supported "$MESH_SAE"
+				json_add_string lang "$CUR_LANG"
 				json_dump
 				;;
 			apply)
@@ -89,7 +339,19 @@ case "$1" in
 				HOSTNAME="$(echo "$INPUT" | jsonfilter -e '@.hostname' 2>/dev/null)"
 				IPADDR="$(echo "$INPUT" | jsonfilter -e '@.ipaddr' 2>/dev/null)"
 				NETMASK="$(echo "$INPUT" | jsonfilter -e '@.netmask' 2>/dev/null)"
+				GATEWAY="$(echo "$INPUT" | jsonfilter -e '@.gateway' 2>/dev/null)"
+				VLAN_EN="$(echo "$INPUT" | jsonfilter -e '@.vlan_en' 2>/dev/null)"
 				VLAN="$(echo "$INPUT" | jsonfilter -e '@.vlan' 2>/dev/null)"
+				OP_MODE="$(echo "$INPUT" | jsonfilter -e '@.op_mode' 2>/dev/null)"
+				WDS_BAND="$(echo "$INPUT" | jsonfilter -e '@.wds_band' 2>/dev/null)"
+				WDS_SSID="$(echo "$INPUT" | jsonfilter -e '@.wds_ssid' 2>/dev/null)"
+				WDS_KEY="$(echo "$INPUT" | jsonfilter -e '@.wds_key' 2>/dev/null)"
+				MESH_BAND="$(echo "$INPUT" | jsonfilter -e '@.mesh_band' 2>/dev/null)"
+				MESH_ID="$(echo "$INPUT" | jsonfilter -e '@.mesh_id' 2>/dev/null)"
+				MESH_KEY="$(echo "$INPUT" | jsonfilter -e '@.mesh_key' 2>/dev/null)"
+				MESH_VLAN="$(echo "$INPUT" | jsonfilter -e '@.mesh_vlan' 2>/dev/null)"
+				MESH_IP="$(echo "$INPUT" | jsonfilter -e '@.mesh_ip' 2>/dev/null)"
+				MESH_MASK="$(echo "$INPUT" | jsonfilter -e '@.mesh_mask' 2>/dev/null)"
 				SSID2="$(echo "$INPUT" | jsonfilter -e '@.ssid2' 2>/dev/null)"
 				CH2="$(echo "$INPUT" | jsonfilter -e '@.ch2' 2>/dev/null)"
 				TX2="$(echo "$INPUT" | jsonfilter -e '@.tx2' 2>/dev/null)"
@@ -100,32 +362,33 @@ case "$1" in
 				REBOOT_EN="$(echo "$INPUT" | jsonfilter -e '@.reboot_en' 2>/dev/null)"
 				REBOOT_INT="$(echo "$INPUT" | jsonfilter -e '@.reboot_int' 2>/dev/null)"
 				DISABLE_RESET="$(echo "$INPUT" | jsonfilter -e '@.disable_reset' 2>/dev/null)"
+				SNMP_EN="$(echo "$INPUT" | jsonfilter -e '@.snmp_en' 2>/dev/null)"
+				SNMP_COMM="$(echo "$INPUT" | jsonfilter -e '@.snmp_comm' 2>/dev/null)"
+				SNMP_LOC="$(echo "$INPUT" | jsonfilter -e '@.snmp_loc' 2>/dev/null)"
+				SNMP_CONTACT="$(echo "$INPUT" | jsonfilter -e '@.snmp_contact' 2>/dev/null)"
 
-				# Hostname
+				# 1) Hostname
 				[ -n "$HOSTNAME" ] && uci set system.@system[0].hostname="$HOSTNAME"
 
-				# Management IP & Netmask
+				# 2) Management IP, Netmask & Safe Gateway (never break br-lan ports)
 				[ -n "$IPADDR" ] && uci set network.lan.ipaddr="$IPADDR"
 				[ -n "$NETMASK" ] && uci set network.lan.netmask="$NETMASK"
-				[ -z "$(uci -q get network.lan.gateway)" ] && uci set network.lan.gateway='10.0.2.1'
+				if [ -n "$GATEWAY" ]; then
+					uci set network.lan.gateway="$GATEWAY"
+				else
+					uci -q delete network.lan.gateway
+				fi
 
-				# VLAN (Safe MT7620/MT7621 br-lan.<VID> + bridge <VID> pattern)
-				if echo "$VLAN" | grep -qE '^[0-9]+$' && [ "$VLAN" -ge 1 ] && [ "$VLAN" -le 4094 ]; then
-					OLD_NET="$(uci -q get wireless.$IF2.network)"
-					OLD_VID="${OLD_NET#vlan}"
+				# 3) Optional Client Wireless VLAN (Tagged when vlan_en=1, Untagged 'lan' when vlan_en=0)
+				OLD_NET="$(uci -q get wireless.$IF2.network)"
+				OLD_VID="${OLD_NET#vlan}"
+				CLIENT_NET="lan"
+
+				if [ "$VLAN_EN" = "1" ] && echo "$VLAN" | grep -qE '^[0-9]+$' && [ "$VLAN" -ge 1 ] && [ "$VLAN" -le 4094 ]; then
+					CLIENT_NET="vlan${VLAN}"
 					if [ "$OLD_VID" != "$VLAN" ] || [ -z "$(uci -q get network.vlan${VLAN})" ]; then
-						# Remove previous dynamic vlan bridge/8021q/interface if different
-						if echo "$OLD_VID" | grep -qE '^[0-9]+$' && [ "$OLD_VID" != "$VLAN" ]; then
-							uci -q delete "network.vlan${OLD_VID}"
-							for dev in $(uci -q show network | sed -n 's/^network\.\([^.=]*\)=device$/\1/p'); do
-								dn="$(uci -q get network.$dev.name)"
-								if [ "$dn" = "$OLD_VID" ] || [ "$dn" = "br-lan.${OLD_VID}" ]; then
-									uci -q delete "network.$dev"
-								fi
-							done
-						fi
+						[ "$OLD_VID" != "$VLAN" ] && cleanup_vlan "$OLD_VID"
 
-						# Ensure 8021q device br-lan.<VID> exists
 						HAS_8021Q=0
 						HAS_BR=0
 						for dev in $(uci -q show network | sed -n 's/^network\.\([^.=]*\)=device$/\1/p'); do
@@ -152,14 +415,19 @@ case "$1" in
 						uci set "network.vlan${VLAN}=interface"
 						uci set "network.vlan${VLAN}.proto=none"
 						uci set "network.vlan${VLAN}.device=$VLAN"
-
-						uci set "wireless.$IF2.network=vlan${VLAN}"
-						uci set "wireless.$IF5.network=vlan${VLAN}"
 					fi
+				else
+					# Untagged mode: clean up previous dynamic VLAN if any
+					cleanup_vlan "$OLD_VID"
+					CLIENT_NET="lan"
 				fi
 
-				# Wi-Fi 2.4G
-				[ -n "$SSID2" ] && uci set "wireless.$IF2.ssid=$SSID2"
+				# 4) Radio Country PA (max hardware TX power) & Channel/Power
+				uci set "wireless.$R2.country=PA"
+				uci set "wireless.$R5.country=PA"
+				uci set "wireless.$R2.noscan=1"
+				uci set "wireless.$R5.noscan=1"
+
 				[ -n "$CH2" ] && uci set "wireless.$R2.channel=$CH2"
 				if [ -n "$TX2" ] && [ "$TX2" != "auto" ]; then
 					uci set "wireless.$R2.txpower=$TX2"
@@ -167,8 +435,6 @@ case "$1" in
 					uci -q delete "wireless.$R2.txpower"
 				fi
 
-				# Wi-Fi 5G
-				[ -n "$SSID5" ] && uci set "wireless.$IF5.ssid=$SSID5"
 				[ -n "$CH5" ] && uci set "wireless.$R5.channel=$CH5"
 				if [ -n "$TX5" ] && [ "$TX5" != "auto" ]; then
 					uci set "wireless.$R5.txpower=$TX5"
@@ -176,32 +442,127 @@ case "$1" in
 					uci -q delete "wireless.$R5.txpower"
 				fi
 
+				# 5) Clean up previous WDS STA / Mesh interfaces before applying chosen mode
+				uci -q delete wireless.alqanas_wds_sta
+				uci -q delete wireless.alqanas_mesh
+				cleanup_mesh_net
+
+				# Base client AP settings (always isolated for hotspot safety)
+				[ -n "$SSID2" ] && uci set "wireless.$IF2.ssid=$SSID2"
+				[ -n "$SSID5" ] && uci set "wireless.$IF5.ssid=$SSID5"
+				for iface in "$IF2" "$IF5"; do
+					uci set "wireless.$iface.mode=ap"
+					uci set "wireless.$iface.network=$CLIENT_NET"
+					uci set "wireless.$iface.isolate=1"
+					uci set "wireless.$iface.disassoc_low_ack=1"
+					uci set "wireless.$iface.max_inactivity=120"
+					uci -q delete "wireless.$iface.wds"
+					uci set "wireless.$iface.encryption=none"
+					uci -q delete "wireless.$iface.key"
+				done
+
+				case "$OP_MODE" in
+					wds_ap)
+						TARGET_IF="$IF5"
+						[ "$WDS_BAND" = "2g" ] && TARGET_IF="$IF2"
+						uci set "wireless.$TARGET_IF.wds=1"
+						if [ -n "$WDS_KEY" ]; then
+							uci set "wireless.$TARGET_IF.encryption=psk2"
+							uci set "wireless.$TARGET_IF.key=$WDS_KEY"
+						fi
+						;;
+					wds_sta)
+						TARGET_RAD="$R5"
+						[ "$WDS_BAND" = "2g" ] && TARGET_RAD="$R2"
+						if [ -n "$WDS_SSID" ]; then
+							uci set wireless.alqanas_wds_sta=wifi-iface
+							uci set "wireless.alqanas_wds_sta.device=$TARGET_RAD"
+							uci set "wireless.alqanas_wds_sta.mode=sta"
+							uci set "wireless.alqanas_wds_sta.wds=1"
+							uci set "wireless.alqanas_wds_sta.network=lan"
+							uci set "wireless.alqanas_wds_sta.ssid=$WDS_SSID"
+							if [ -n "$WDS_KEY" ]; then
+								uci set "wireless.alqanas_wds_sta.encryption=psk2"
+								uci set "wireless.alqanas_wds_sta.key=$WDS_KEY"
+							else
+								uci set "wireless.alqanas_wds_sta.encryption=none"
+							fi
+						fi
+						;;
+					mesh)
+						TARGET_RAD="$R5"
+						[ "$MESH_BAND" = "2g" ] && TARGET_RAD="$R2"
+						[ -z "$MESH_ID" ] && MESH_ID="ALQANAS-MESH"
+						[ -z "$MESH_MASK" ] && MESH_MASK="255.255.255.0"
+
+						MESH_NET="lan"
+						if echo "$MESH_VLAN" | grep -qE '^[0-9]+$' && [ "$MESH_VLAN" -ge 1 ] && [ "$MESH_VLAN" -le 4094 ]; then
+							DM1="$(uci add network device)"
+							uci set "network.$DM1.type=8021q"
+							uci set "network.$DM1.ifname=br-lan"
+							uci set "network.$DM1.vid=$MESH_VLAN"
+							uci set "network.$DM1.name=br-lan.${MESH_VLAN}"
+
+							DM2="$(uci add network device)"
+							uci set "network.$DM2.type=bridge"
+							uci set "network.$DM2.name=br-mesh"
+							uci add_list "network.$DM2.ports=br-lan.${MESH_VLAN}"
+
+							uci set network.mesh_mgmt=interface
+							uci set network.mesh_mgmt.device='br-mesh'
+							uci set "network.mesh_mgmt.alqanas_vid=$MESH_VLAN"
+							if [ -n "$MESH_IP" ]; then
+								uci set network.mesh_mgmt.proto='static'
+								uci set "network.mesh_mgmt.ipaddr=$MESH_IP"
+								uci set "network.mesh_mgmt.netmask=$MESH_MASK"
+							else
+								uci set network.mesh_mgmt.proto='none'
+							fi
+							MESH_NET="mesh_mgmt"
+						elif [ -n "$MESH_IP" ]; then
+							DM2="$(uci add network device)"
+							uci set "network.$DM2.type=bridge"
+							uci set "network.$DM2.name=br-mesh"
+							uci set network.mesh_mgmt=interface
+							uci set network.mesh_mgmt.device='br-mesh'
+							uci set network.mesh_mgmt.proto='static'
+							uci set "network.mesh_mgmt.ipaddr=$MESH_IP"
+							uci set "network.mesh_mgmt.netmask=$MESH_MASK"
+							MESH_NET="mesh_mgmt"
+						fi
+
+						uci set wireless.alqanas_mesh=wifi-iface
+						uci set "wireless.alqanas_mesh.device=$TARGET_RAD"
+						uci set "wireless.alqanas_mesh.mode=mesh"
+						uci set "wireless.alqanas_mesh.mesh_id=$MESH_ID"
+						uci set "wireless.alqanas_mesh.mesh_fwding=1"
+						uci set "wireless.alqanas_mesh.mesh_rssi_threshold=0"
+						uci set "wireless.alqanas_mesh.network=$MESH_NET"
+						if [ -n "$MESH_KEY" ]; then
+							uci set "wireless.alqanas_mesh.encryption=sae"
+							uci set "wireless.alqanas_mesh.key=$MESH_KEY"
+						else
+							uci set "wireless.alqanas_mesh.encryption=none"
+						fi
+						;;
+				esac
+
 				uci commit system
 				uci commit network
 				uci commit wireless
 
-				# Root Password (optional)
+				# 6) Password (updates admin only when called via apply)
 				if [ -n "$PASSWD" ]; then
-					printf '%s\n%s\n' "$PASSWD" "$PASSWD" | passwd root >/dev/null 2>&1
+					if grep -q '^admin:' /etc/passwd; then
+						printf '%s\n%s\n' "$PASSWD" "$PASSWD" | passwd admin >/dev/null 2>&1
+					fi
 				fi
 
-				# Auto Reboot via cron (0 KB RAM)
-				mkdir -p /etc/crontabs
-				touch /etc/crontabs/root
-				grep -v 'ALQANAS_REBOOT' /etc/crontabs/root > /tmp/cron.tmp || true
-				if [ "$REBOOT_EN" = "1" ]; then
-					case "$REBOOT_INT" in
-						daily)  echo "0 4 * * * sleep 70 && touch /etc/banner && reboot # ALQANAS_REBOOT" >> /tmp/cron.tmp ;;
-						2days)  echo "0 4 */2 * * sleep 70 && touch /etc/banner && reboot # ALQANAS_REBOOT" >> /tmp/cron.tmp ;;
-						weekly) echo "0 4 * * 5 sleep 70 && touch /etc/banner && reboot # ALQANAS_REBOOT" >> /tmp/cron.tmp ;;
-						*)      echo "0 4 */3 * * sleep 70 && touch /etc/banner && reboot # ALQANAS_REBOOT" >> /tmp/cron.tmp ;;
-					esac
-				fi
-				mv /tmp/cron.tmp /etc/crontabs/root
-				/etc/init.d/cron enable >/dev/null 2>&1
-				/etc/init.d/cron restart >/dev/null 2>&1
+				# 7) Auto Reboot & SNMP
+				[ -n "$REBOOT_EN" ] && apply_reboot_cfg "$REBOOT_EN" "$REBOOT_INT"
+				[ -n "$SNMP_EN" ] && apply_snmp_cfg "$SNMP_EN" "$SNMP_COMM" "$SNMP_LOC" "$SNMP_CONTACT"
 
-				# Reset Button Protection
+				# 8) Reset Button Protection
 				if [ "$DISABLE_RESET" = "1" ]; then
 					if [ -f /etc/rc.button/reset ] && [ ! -f /etc/rc.button/reset.alqanas_bak ]; then
 						cp /etc/rc.button/reset /etc/rc.button/reset.alqanas_bak
@@ -219,7 +580,7 @@ RSTEOF
 					fi
 				fi
 
-				# Apply network & wifi cleanly after HTTP response returns
+				# 9) Safe async reload
 				(sleep 2; /etc/init.d/system reload; /etc/init.d/network reload; wifi reload) >/dev/null 2>&1 &
 
 				json_init

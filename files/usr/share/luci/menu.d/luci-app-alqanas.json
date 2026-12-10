@@ -1,7 +1,42 @@
 {
+	"admin/features": {
+		"title": "مزايا",
+		"order": 65,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-alqanas" ]
+		}
+	},
+
+	"admin/features/snmp": {
+		"title": "SNMP",
+		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "alqanas/snmp"
+		},
+		"depends": {
+			"acl": [ "luci-app-alqanas" ]
+		}
+	},
+
+	"admin/features/autoreboot": {
+		"title": "إعادة التشغيل التلقائي",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "alqanas/autoreboot"
+		},
+		"depends": {
+			"acl": [ "luci-app-alqanas" ]
+		}
+	},
+
 	"admin/alqanas": {
-		"title": "إعدادات القناص",
-		"order": 15,
+		"title": "الإعدادات السريعة",
+		"order": 75,
 		"action": {
 			"type": "view",
 			"path": "alqanas/quick"

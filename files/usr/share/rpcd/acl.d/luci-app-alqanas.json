@@ -1,15 +1,51 @@
 {
 	"luci-app-alqanas": {
-		"description": "ALQANAS Quick Setup",
+		"description": "Quick Setup, Features (SNMP & Auto Reboot), Temperature and Language Switch",
 		"read": {
 			"ubus": {
-				"alqanas": [ "get" ]
+				"alqanas": [ "get", "temp" ]
 			}
 		},
 		"write": {
 			"ubus": {
-				"alqanas": [ "apply" ]
+				"alqanas": [ "apply", "set_lang", "set_snmp", "set_reboot", "set_admin_password" ]
 			}
+		}
+	},
+
+	"luci-alqanas-admin-system": {
+		"description": "Smart-filtered System permissions for admin user (no SSH, no opkg, no rc.local, no cron, no firmware flash/mtdblock)",
+		"read": {
+			"cgi-io": [ "backup" ],
+			"file": {
+				"/etc/sysupgrade.conf": [ "read" ],
+				"/proc/mounts": [ "read" ],
+				"/proc/partitions": [ "read" ],
+				"/proc/sys/kernel/hostname": [ "read" ],
+				"/sbin/sysupgrade --list-backup": [ "exec" ]
+			},
+			"ubus": {
+				"file": [ "exec", "read", "stat" ],
+				"luci": [ "getInitList", "getLEDs", "getTimezones", "getUSBDevices" ],
+				"system": [ "info" ]
+			},
+			"uci": [ "luci", "system" ]
+		},
+		"write": {
+			"cgi-io": [ "upload" ],
+			"file": {
+				"/bin/tar -tzf /tmp/backup.tar.gz": [ "exec" ],
+				"/etc/sysupgrade.conf": [ "write" ],
+				"/sbin/firstboot -r -y": [ "exec" ],
+				"/sbin/reboot": [ "exec" ],
+				"/sbin/sysupgrade --restore-backup /tmp/backup.tar.gz": [ "exec" ],
+				"/tmp/backup.tar.gz": [ "write" ]
+			},
+			"ubus": {
+				"file": [ "exec", "remove", "write" ],
+				"luci": [ "setInitAction", "setLocaltime" ]
+			},
+			"uci": [ "luci", "system" ]
 		}
 	}
 }
