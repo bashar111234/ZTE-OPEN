@@ -1,4 +1,4 @@
-name: Build ALQANAS ZTE E8822 (OpenWrt 23.05.5)
+name: Build ALQANAS ZTE E8822 (OpenWrt 22.03.7)
 
 on:
   workflow_dispatch:
@@ -18,9 +18,18 @@ jobs:
             gcc-multilib g++-multilib gettext git libncurses5-dev libssl-dev \
             python3-distutils rsync unzip zlib1g-dev file wget
 
-      - name: Clone Official OpenWrt v23.05.5
+      - name: Clone Official OpenWrt v22.03.7 (Kernel 5.10)
         run: |
-          git clone --depth 1 --branch v23.05.5 https://git.openwrt.org/openwrt/openwrt.git openwrt
+          git clone --depth 1 --branch v22.03.7 https://git.openwrt.org/openwrt/openwrt.git openwrt
+
+      - name: Cache OpenWrt Downloads & Toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            openwrt/dl
+            openwrt/staging_dir/host
+            openwrt/staging_dir/toolchain-*
+          key: openwrt-22.03.7-mt7621-toolchain-v1
 
       - name: Add ZTE E8822 Hardware Definition (DTS + Makefile + Network)
         run: |
@@ -64,5 +73,5 @@ jobs:
       - name: Upload ALQANAS ZTE E8822 Firmware Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ALQANAS-ZTE-E8822-OpenWrt-23.05.5
+          name: ALQANAS-ZTE-E8822-OpenWrt-22.03.7
           path: openwrt/bin/targets/ramips/mt7621/*zte_e8822*sysupgrade.bin
